@@ -1652,7 +1652,13 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
     const mine=session&&session.user?session.user.id:null;
     const myArea=nearbyState.area||'';
     // 같은 시·군·구만 + 내 위치에서 가까운 순
-    const list=nearbyState.rows
+    const uniq=[];
+    for(const s of nearbyState.rows){
+      const i=uniq.findIndex(u=>samePlace(u,s));
+      if(i<0) uniq.push(s);
+      else if(mine && s.user_id===mine && uniq[i].user_id!==mine) uniq[i]=s;   // 내 것을 남김
+    }
+    const list=uniq
       .map(s=>Object.assign({}, s, {dist:distKm(center.lat,center.lng,s.lat,s.lng)}))
       .filter(s=>{
         if(nearbyState.radius) return s.dist<=nearbyState.radius;          // 동네: 반경 안
@@ -2837,7 +2843,15 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
     if(has===null && !(session&&session.user)){ v.innerHTML='<span style="color:#B4452F">⚠ '+why.nologin+'</span>'; return; }
     v.innerHTML='<span style="color:#B4452F">⚠ 아직 안 올라가 있어요</span> <button class="vcopy" id="vrepub" type="button">지금 올리기</button>';
     $('#vrepub').onclick=async()=>{
-      $('#vrepub').disabled=true; $('#vrepub').textContent='올리는 중…';
+      $('#vrepub').disabled=true; $('#vrepub').textContent='확인 중…';
+      const other=await othersSameSpot(p);
+      if(other){
+        alert('‘'+other.name+'’은(는) 이미 다른 분이 주변맛집에 공개한 가게예요.\n같은 가게가 두 번 올라가지 않도록 공개하지 않을게요.');
+        p.public=false; p.pubMemo=false; await saveLocal(); schedulePush(); renderList();
+        $('#vpub').innerHTML='다른 분이 이미 공개한 가게라 공개하지 않았어요';
+        return;
+      }
+      $('#vrepub').textContent='올리는 중…';
       const r=await Spots.put(p);
       if(r==='ok'){ toast('주변맛집에 올렸습니다.'); checkPub(p); }
       else { toast(why[r]||why.fail); $('#vrepub').disabled=false; $('#vrepub').textContent='다시 시도'; }
@@ -2930,7 +2944,15 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
       $('#f-name').focus();
       return;
     }
-    const isPublic=$('#f-public').checked;
+    let isPublic=$('#f-public').checked;
+    // 다른 사람이 이미 주변맛집에 공개한 가게면: 내 목록에는 저장하되 공개는 막음
+    if(isPublic && draft.lat && draft.lng){
+      const other=await othersSameSpot({id:editing, name, addr, lat:draft.lat, lng:draft.lng});
+      if(other){
+        isPublic=false; $('#f-public').checked=false;
+        alert('‘'+other.name+'’은(는) 이미 다른 분이 주변맛집에 공개한 가게예요.\n\n같은 가게가 두 번 올라가지 않도록, 내 목록에만 저장하고 주변맛집 공개는 하지 않을게요.');
+      }
+    }
     const data={ name, cat:draft.cat, catName:$('#f-catname').value.trim(), rating:draft.rating,
       addr, memo:$('#f-memo').value.trim(),
       tags:$('#f-tags').value.split(',').map(s=>s.trim()).filter(Boolean),
@@ -2958,19 +2980,23 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
       Spots.remove(saved.id);
     }
     closeSheet(); renderList(); drawPins();
-    if(!editing) noticeOthersSame(saved);
   };
-  // 같은 가게를 다른 사람이 주변맛집에 공개해 두었으면 '알림만' 띄움 — 그 사람 기록은 읽기만 하고 절대 건드리지 않음
-  async function noticeOthersSame(mine){
+  // 같은 가게인지: 이름이 같고 (주소가 같거나 200m 안)
+  const nzs=v=>String(v||'').replace(/\s+/g,'').replace(/[()（）·.,\-]/g,'').toLowerCase();
+  function samePlace(a,b){
+    if(!a||!b || nzs(a.name)!==nzs(b.name) || !nzs(a.name)) return false;
+    if(nzs(a.addr) && nzs(a.addr)===nzs(b.addr)) return true;
+    if(isFinite(a.lat)&&isFinite(b.lat)&&a.lat&&b.lat) return distKm(a.lat,a.lng,b.lat,b.lng)<=0.2;
+    return false;
+  }
+  // 다른 사람이 이미 공개한 같은 가게 (읽기만 함 — 그 기록은 절대 건드리지 않음). 확인 못 하면 null
+  async function othersSameSpot(place){
     try{
-      if(!mine.lat || !mine.lng) return;
-      const rows = await Spots.near(mine.lat, mine.lng);
-      if(!Array.isArray(rows)) return;
+      const rows=await Spots.near(place.lat, place.lng);
+      if(!Array.isArray(rows)) return null;
       const me = session && session.user ? session.user.id : '';
-      const n=normStr(mine.name), a=normStr(mine.addr);
-      const other=rows.find(s=>s.user_id!==me && normStr(s.name)===n && (!a || !normStr(s.addr) || normStr(s.addr)===a));
-      if(other) setTimeout(()=>toast('주변맛집에 다른 사람이 공개한 같은 가게가 있어요. 그 기록은 그대로 두고 내 맛집으로 따로 저장했어요.'),1600);
-    }catch(e){}
+      return rows.find(s=>s.user_id!==me && samePlace(s, place)) || null;
+    }catch(e){ return null; }
   }
 
   // 맛집 하나를 삭제 (편집 시트·뷰어·목록에서 공용으로 사용)
