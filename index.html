@@ -1747,14 +1747,34 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
     return s;
   }
   // 주소 → "경북|포항시" 같은 지역 키. 모르면 ''
+  // 띄어쓰기 없이 붙여 쓴 주소용 (예: "부산기장군일광읍일광로293") — 앞의 시·도 이름을 떼고 바로 뒤 시·군·구를 읽음
+  const PROV_PREFIX=[
+    ['서울',/^(서울특별시|서울시|서울)/],['부산',/^(부산광역시|부산시|부산)/],['대구',/^(대구광역시|대구시|대구)/],
+    ['인천',/^(인천광역시|인천시|인천)/],['광주',/^(광주광역시|광주)/],['대전',/^(대전광역시|대전시|대전)/],
+    ['울산',/^(울산광역시|울산시|울산)/],['세종',/^(세종특별자치시|세종시|세종)/],['경기',/^(경기도|경기)/],
+    ['강원',/^(강원특별자치도|강원도|강원)/],['충북',/^(충청북도|충북)/],['충남',/^(충청남도|충남)/],
+    ['전북',/^(전북특별자치도|전라북도|전북)/],['전남',/^(전라남도|전남)/],['경북',/^(경상북도|경북)/],
+    ['경남',/^(경상남도|경남)/],['제주',/^(제주특별자치도|제주도|제주)/]
+  ];
+  function areaKeyCompact(addr){
+    const c=(addr||'').replace(/\s+/g,'');
+    for(const [k,re] of PROV_PREFIX){
+      const m=c.match(re); if(!m) continue;
+      if(k==='세종') return '세종|세종';
+      const rest=c.slice(m[0].length);
+      const g=rest.match(/^([가-힣]{1,6}?[시군구])/);
+      if(g && g[1].length>=2) return k+'|'+normArea(g[1]);
+      return '';
+    }
+    return '';
+  }
   function areaKey(addr){
     const toks=(addr||'').trim().split(/\s+/).filter(Boolean);
     if(!toks.length) return '';
     const prov=provOf(toks[0]);
-    if(!prov) return '';
     if(prov==='세종') return '세종|세종';
-    for(const t of toks.slice(1)){ if(/[시군구]$/.test(t)) return prov+'|'+normArea(t); }
-    return '';
+    if(prov){ for(const t of toks.slice(1)){ if(/[시군구]$/.test(t)) return prov+'|'+normArea(t); } }
+    return areaKeyCompact(addr);   // 띄어쓰기가 없거나 이상한 주소
   }
 
   // 좌표 → 지역 키("경북|포항시")와 주소 이름 (카카오 행정구역 조회)
